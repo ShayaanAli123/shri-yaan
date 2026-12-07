@@ -1,16 +1,16 @@
-# EE 241 Final Project: Household Electricity Consumption Patterns and Forecasting
+# EE 241 Final Project: Household Electricity Use Across the Year
 
 ## 1. Proposal (10 points)
 
 ### Research Questions
 
-- When during the day, the week, and the year is household electricity consumption typically high or low?
-- Are there trends in consumption over time, such as daily cycles, weekday and weekend differences, seasonal changes, or long-term drift?
-- Can recent consumption and these recurring patterns be used to forecast future usage?
+- When during the day, the week, and the year is household electricity consumption high or low?
+- Does the household follow the same yearly pattern from one year to the next?
+- If we assume the first two years of data describe a "typical" year, how well does that pattern predict the last two years?
 
 ### Scope Change
 
-The original plan was to predict whether a power spike would occur within the next hour. After feedback from the professor, the project now focuses on analyzing electricity usage over time and forecasting future consumption. Spike detection is no longer part of the project.
+The original plan was to predict whether a power spike would occur within the next hour. After feedback from the professor, the project was changed to analyzing electricity usage over time. It is now kept small and focused: visualize when electricity is used most, then compare year against year.
 
 ### Dataset
 
@@ -18,40 +18,28 @@ UCI Individual Household Electric Power Consumption
 
 Source: UCI Machine Learning Repository
 License: CC BY 4.0
-Size: 19.7 MB compressed
+Size: 19.5 MB compressed (`data/household_power_consumption.txt.gz`)
 Total samples: 2,075,259 measurements
 Sampling frequency: One measurement per minute
 Recording period: December 2006 to November 2010
 Location: Sceaux, France
 
-Each sample represents one minute of electrical consumption in a residential household. We will primarily use the global active power measurements, recorded in kilowatts (kW).
+Each sample is one minute of electrical consumption in a single household. We mainly use global active power, in kilowatts (kW).
 
 ### Proposed Method
 
-We will aggregate the minute-level measurements into hourly and daily summaries and then examine how consumption varies by hour of day, day of week, and month.
+1. Load the data, handle missing measurements, and convert timestamps.
+2. Aggregate the minute-level data into hourly, daily, and monthly averages.
+3. Visualize when consumption is highest and lowest by hour of day, day of week, and month.
+4. Treat 2007 and 2008 as the "training" years and build a typical-year pattern (average usage by month, and by hour of day).
+5. Use that pattern as the prediction for 2009 and 2010, then compare it with what actually happened.
+6. Measure how similar the years are using mean absolute error (MAE), root mean squared error (RMSE), and correlation between the predicted and actual patterns.
 
-Using NumPy and pandas, we will calculate averages, medians, standard deviations, and percentiles for each time group. This will show which hours, days, and months are consistently busier or quieter than average.
-
-To look at trends, we will compute rolling averages over 1-hour, 6-hour, 24-hour, and 7-day windows and track how the baseline level changes across the four years of data.
-
-For forecasting, we will predict the next hour's average consumption using only information available at the prediction time, such as the most recent values, rolling averages, and the historical average for that hour of day. We will compare forecasts against simple baselines on a held-out test period.
-
-The dataset will be split chronologically into 70% training data and 30% testing data so that future information does not influence the model.
-
-### Baselines
-
-We will compare our forecasting method against two simple baselines:
-
-1. Persistence: predict that the next hour will match the most recent hour.
-2. Hour-of-day average: predict the average consumption for that hour of day, computed from the training data.
-
-Our goal is to determine whether recent values and recurring patterns provide better forecasts than these simple rules.
+Everything is done with NumPy, pandas, and matplotlib. No machine learning libraries are used.
 
 ### Testing
 
-We will generate synthetic consumption signals with known daily cycles and a known trend to verify that our aggregation, rolling average, trend, and forecasting functions return the expected values.
-
-We will also examine the forecasts with the largest errors in the real dataset and explain what caused them.
+We will build a small synthetic series with a known pattern (shown in the known-answer test below) and confirm that our aggregation and comparison functions return the expected values.
 
 ## 2. Check-in (10 points)
 
@@ -59,67 +47,48 @@ We will also examine the forecasts with the largest errors in the real dataset a
 - Remove or handle missing measurements.
 - Convert timestamps and power measurements into usable formats.
 - Plot household electricity consumption over a selected day.
-- Compute hourly and daily average consumption.
-- Calculate baseline forecast performance.
+- Compute hourly, daily, and monthly average consumption.
 
 ## 3. Report Notebook (60 points)
 
 ### Research Question
 
-Introduce the problem of understanding household electricity demand and explain its relevance to energy management, smart homes, and electrical grid planning. Explain why knowing typical usage patterns helps with forecasting.
+Explain why understanding when a household uses electricity matters for energy management, smart homes, and grid planning, and ask whether past years predict future years.
 
 ### Dataset Card (10 points)
-
-Document the following:
 
 - Dataset source and license.
 - Dataset size and recording period.
 - Sampling frequency and measurement units.
 - Meaning of each relevant column.
 - Missing value handling and preprocessing.
-- Chronological training and testing split.
+- Which years are used for the typical-year pattern (2007-2008) and which are used for comparison (2009-2010).
 
 ### Method (15 points)
 
-Implement the analysis and forecasting steps using NumPy and pandas.
-
-The main method will consist of:
-
-- Resample the minute-level data to hourly and daily averages.
-- Group consumption by hour of day, day of week, and month, and compute the mean, median, and spread for each group.
-- Identify the hours, days, and months with consistently high or low consumption.
-- Calculate rolling averages over 1-hour, 6-hour, 24-hour, and 7-day windows.
-- Estimate the long-term trend in daily average consumption.
-- Build a forecasting rule for next-hour consumption using recent values and historical hour-of-day averages.
-- Tune any weights or parameters using training data only.
-- Evaluate forecasts on unseen testing data.
-
-Only measurements available at or before the prediction time will be used as input features.
-
-No external machine learning libraries will be used for the main analysis or forecasting algorithm.
+- Resample minute-level data to hourly, daily, and monthly averages.
+- Group consumption by hour of day, day of week, and month.
+- Build the typical-year pattern from 2007 and 2008 only.
+- Compare that pattern to 2009 and 2010.
 
 ### Results (15 points)
 
-Generate the following visualizations:
+Visualizations:
 
 - Household electricity consumption over a selected day.
-- Average consumption by hour of day, with spread shown.
+- Average consumption by hour of day.
 - Average consumption by day of week.
-- Average consumption by month across the recording period.
-- Original daily consumption compared with rolling averages and the estimated trend.
-- Forecasted consumption compared with actual consumption on the test period.
-- Forecast error by hour of day.
-- Forecast performance compared with both baselines.
+- Average consumption by month, one line per year.
+- Typical year (2007-2008) versus actual 2009 and 2010, by month.
+- Difference between predicted and actual, with MAE, RMSE, and correlation reported.
 
-Evaluate forecasts using mean absolute error (MAE), root mean squared error (RMSE), and mean absolute percentage error (MAPE) for periods where consumption is not close to zero. Report how much data was missing in each period, since gaps affect the averages.
-
-All figures will include labeled axes, titles, and appropriate units.
+Report how much data was missing in each year, since gaps affect the averages. All figures include labeled axes, titles, and units.
 
 ### Does It Work? (10 points)
 
 #### Known-answer test
 
-Create a synthetic hourly consumption series:
+Synthetic hourly series:
 
 | Hour | Power (kW) |
 |------|------------|
@@ -136,30 +105,20 @@ Expected results:
 - Mean power: 3.5 kW
 - Three-hour rolling average at hour 2: 2.0 kW
 - Three-hour rolling average at hour 5: 5.0 kW
-- Linear trend slope: 1.0 kW per hour
-- Persistence baseline forecast for hour 6: 6.0 kW
 
-Verify that the implemented functions return these expected values.
+Verify that the implemented functions return these values.
 
-#### Real failure case
+#### Real check
 
-Identify a period where the forecast error is unusually large, such as a holiday, a sudden change in routine, or a stretch of missing data.
-
-Plot the surrounding consumption signal, examine the rolling averages and hour-of-day averages used by the forecast, and explain why the forecast missed.
+Pick the month or period where the 2007-2008 pattern misses 2009 or 2010 by the most, plot it, and explain what may have changed (for example vacations, holidays, or missing data).
 
 ### Limits and Next Steps (5 points)
 
-Potential limitations include:
-
-- Unpredictable appliance usage.
-- Differences between weekday and weekend consumption.
-- Seasonal changes in electricity demand. The dataset has no temperature data, so seasonal effects are inferred only from calendar patterns.
-- Missing or incomplete measurements.
-- Holidays and other unusual events.
-- Results from one household that may not generalize to other homes.
-- No appliance-level information.
-
-Future improvements using EE 242 concepts could include low-pass filtering to smooth the trend, the Discrete Fourier Transform (DFT) to identify recurring cycles, and frequency-domain analysis to improve forecasts.
+- Only one household, so results may not generalize.
+- No temperature data, so seasonal effects are inferred only from the calendar.
+- Missing measurements and holidays affect the averages.
+- 2006 and 2010 are partial years, so full-year comparisons use 2007-2009 and the available months of 2010.
+- Possible next steps: smoothing with low-pass filtering and finding cycles with the DFT (EE 242 concepts).
 
 ### Sources and AI Use (5 points)
 
@@ -169,7 +128,7 @@ UCI Machine Learning Repository. Individual Household Electric Power Consumption
 
 https://archive.ics.uci.edu/dataset/235/individual+household+electric+power+consumption
 
-Document any additional sources, adapted code, and AI assistance used throughout the project. Explain how AI-assisted code was checked using manual calculations, synthetic signals, and real dataset measurements.
+Document any additional sources, adapted code, and AI assistance. Explain how AI-assisted code was checked using the known-answer test and real dataset measurements.
 
 ## 4. Presentation (20 points)
 
@@ -184,16 +143,14 @@ Duration: 5 minutes
 
 ## 5. Division of Work
 
-| Partner 1                    | Partner 2                              |
-|------------------------------|----------------------------------------|
-| Dataset loading              | Hourly and daily aggregation           |
-| Data cleaning                | Hour-of-day and weekday analysis       |
-| Consumption visualization    | Trend analysis with rolling averages   |
-| Feature extraction           | Forecasting method                     |
-| Dataset documentation        | Baseline calculations                  |
-| Failure case analysis        | Performance evaluation                 |
+| Partner 1                    | Partner 2                                  |
+|------------------------------|--------------------------------------------|
+| Dataset loading and cleaning | Hourly, daily, and monthly aggregation     |
+| Consumption visualizations   | Typical-year pattern from 2007-2008        |
+| Dataset documentation        | Year-to-year comparison and error measures |
+| Real check analysis          | Known-answer test                          |
 
-Both partners will contribute to testing, interpreting results, writing the report notebook, and presenting.
+Both partners will contribute to interpreting results, writing the report notebook, and presenting.
 
 ## 6. Technologies
 
@@ -215,18 +172,15 @@ Both partners will contribute to testing, interpreting results, writing the repo
 
 ## 8. Project Status
 
-- Proposal completed and submitted (original spike-prediction version)
-- Scope revised to consumption pattern analysis and forecasting per professor feedback
-- Dataset downloaded
-- Data cleaning completed
-- Check-in completed
-- Hourly and daily aggregation implemented
-- Hour-of-day and day-of-week analysis
-- Trend analysis with rolling averages
-- Forecasting method implemented
-- Baselines evaluated
-- Known-answer test passed
-- Failure case analyzed
-- Report notebook completed
-- Presentation prepared
-- Final submission
+- [x] Proposal completed and submitted (original spike-prediction version)
+- [x] Scope revised per professor feedback
+- [x] Dataset downloaded
+- [ ] Data cleaning
+- [ ] Check-in
+- [ ] Hourly, daily, and monthly aggregation
+- [ ] Usage-pattern visualizations
+- [ ] Year-by-year comparison (2007-2008 vs 2009-2010)
+- [ ] Known-answer test
+- [ ] Report notebook
+- [ ] Presentation
+- [ ] Final submission
