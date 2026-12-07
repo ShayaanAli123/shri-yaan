@@ -12,101 +12,111 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
+from common import MONTHS, SEASON_OF_MONTH, RATIO, load_minutes, hourly_from_minutes
 
-DATA = "data/household_power_consumption.txt.gz"
-MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-SEASON = {12: 0, 1: 0, 2: 0, 3: 1, 4: 1, 5: 1, 6: 2, 7: 2, 8: 2, 9: 3, 10: 3, 11: 3}  # winter, spring, summer, autumn
 HOURS = list(range(24))
-RATIO = 0.85  # "can't tell" if best distance > RATIO * second-best distance
 
 # ---------------------------------------------------------------- load + clean
-df = pd.read_csv(DATA, sep=";", na_values="?", usecols=["Date", "Time", "Global_active_power"], low_memory=False)
-df["t"] = pd.to_datetime(df["Date"] + " " + df["Time"], format="%d/%m/%Y %H:%M:%S")
-power = df.set_index("t")["Global_active_power"].astype(float)  # kW, one value per minute, NaN = missing
+power = load_minutes()                                   # kW per minute
+hourly = hourly_from_minutes(power, min_valid=1)         # kW per hour (any minute with data counts)
 
-hourly = power.resample("h").mean()
-H = hourly.to_frame("p")
-H["date"] = H.index.normalize()
-H["hr"] = H.index.hour
-days = H.pivot(index="date", columns="hr", values="p").reindex(columns=HOURS)   # one row per day, 24 hourly averages
-days = days[days.isna().sum(axis=1) <= 4]                                        # drop days with more than 4 missing hours
-days = days.apply(lambda r: r.fillna(r.mean()), axis=1)                          # fill the few remaining gaps with that day's own mean
-days["y"] = days.index.year
-days["m"] = days.index.month
+# one row per day, 24 columns (hour 0..23)
+days = hourly.groupby([hourly.index.normalize(), hourly.index.hour]).mean().unstack().reindex(columns=HOURS)
+days = days[days.isna().sum(axis=1) <= 4]                                 # drop days missing more than 4 hours
+days = days.apply(lambda row: row.fillna(row.mean()), axis=1)             # fill the rest with that day's own average
 
-# 7-day samples: rolling windows of 7 consecutive days that all fall inside one month
-rows = []
-idx = days.index
-for i in range(len(idx) - 6):
-    w = idx[i:i + 7]
-    if (w[-1] - w[0]).days == 6 and w[0].month == w[-1].month and w[0].year == w[-1].year:
-        rows.append((days.loc[w, HOURS].values.mean(0), w[0].year, w[0].month))
-weeks = {"X": np.stack([r[0] for r in rows]), "y": np.array([r[1] for r in rows]), "m": np.array([r[2] for r in rows])}
-daily = {"X": days[HOURS].values, "y": days["y"].values, "m": days["m"].values}
+# A sample is (X, month, year): X has one row of 24 numbers per sample.
+daily = (days.values, days.index.month.values, days.index.year.values)
+
+
+def week_samples(days):
+    """Average of 7 consecutive days that all fall in the same month."""
+    X, month, year = [], [], []
+    for i in range(len(days) - 6):
+        first, last = days.index[i], days.index[i + 6]
+        if (last - first).days == 6 and (first.year, first.month) == (last.year, last.month):
+            X.append(days.values[i:i + 7].mean(0))
+            month.append(first.month)
+            year.append(first.year)
+    return np.array(X), np.array(month), np.array(year)
+
+
+weeks = week_samples(days)
 
 
 # ---------------------------------------------------------------- method
-def templates(X, m):
+def templates(X, month):
     """12 x 24 array: the average day for each month."""
-    return np.array([X[m == k].mean(0) for k in range(1, 13)])
+    return np.array([X[month == k].mean(0) for k in range(1, 13)])
 
 
 def sqdist(X, P):
+    """Squared distance from every row of X to every row of P."""
     return ((X[:, None, :] - P[None]) ** 2).sum(2)
 
 
-def far_threshold(X, m, y):
-    """'Too far from every month' cutoff, learned from training years only (leave-one-year-out)."""
+def far_threshold(X, month, year):
+    """'Too far from every month' cutoff, learned from training years only (leave one training year out)."""
     d = []
-    for yy in np.unique(y):
-        P = templates(X[y != yy], m[y != yy])
-        dd = sqdist(X[y == yy], P)
-        d += list(dd[np.arange(len(dd)), m[y == yy] - 1])
+    for yy in np.unique(year):
+        P = templates(X[year != yy], month[year != yy])
+        dist = sqdist(X[year == yy], P)
+        d += list(dist[np.arange(len(dist)), month[year == yy] - 1])    # distance to the true month
     return np.percentile(d, 90)
 
 
-def evaluate(S, train, test):
-    X, m, y = S["X"], S["m"], S["y"]
-    P = templates(X[train], m[train])
-    thr = far_threshold(X[train], m[train], y[train])
+def evaluate(sample, train, test):
+    """Build templates from the train rows and label the test rows. Returns the scores."""
+    X, month, year = sample
+    P = templates(X[train], month[train])
+    far = far_threshold(X[train], month[train], year[train])
     d = sqdist(X[test], P)
-    o = np.sort(d, 1)
+    nearest = np.sort(d, axis=1)
     pred = d.argmin(1) + 1
-    true = m[test]
-    gap = np.abs(pred - true)
+    true = month[test]
+
+    miss = np.abs(pred - true)
     exact = pred == true
-    within1 = (gap <= 1) | (gap == 11)
-    season = np.array([SEASON[a] == SEASON[b] for a, b in zip(pred, true)])
-    unsure = (o[:, 0] > thr) | (o[:, 0] / o[:, 1] > RATIO)
+    within1 = (miss <= 1) | (miss == 11)                                  # Dec and Jan are neighbors
+    season = np.array([SEASON_OF_MONTH[a] == SEASON_OF_MONTH[b] for a, b in zip(pred, true)])
+    unsure = (nearest[:, 0] > far) | (nearest[:, 0] / nearest[:, 1] > RATIO)   # too far from all, or two months tied
     answered = ~unsure
     return dict(n=len(true), exact=exact.mean(), within1=within1.mean(), season=season.mean(),
-                coverage=answered.mean(),
-                acc_answered=(exact & answered).sum() / max(answered.sum(), 1),
+                coverage=answered.mean(), acc_answered=(exact & answered).sum() / max(answered.sum(), 1),
                 correct=(exact & answered).mean(), wrong=(~exact & answered).mean(), cant=unsure.mean(),
                 pred=pred, true=true)
 
 
 # ---------------------------------------------------------------- results
-results = {}
-print("RANDOM GUESSING: exact 8.3%, within one month 25.0%, season 25.0%\n")
-print("Train 2007-2009, test 2010")
-print(f"{'unit':14s}{'n':>5s}{'exact':>8s}{'within1':>9s}{'season':>8s}{'answered':>10s}{'acc|answered':>14s}")
-for name, S in [("single day", daily), ("7-day average", weeks)]:
-    r = evaluate(S, (S["y"] >= 2007) & (S["y"] <= 2009), S["y"] == 2010)
-    results[name] = r
-    print(f"{name:14s}{r['n']:5d}{r['exact']:8.1%}{r['within1']:9.1%}{r['season']:8.1%}{r['coverage']:10.1%}{r['acc_answered']:14.1%}")
+def table(title, rows):
+    print(title)
+    print(f"{'unit':14s}{'n':>6s}{'exact':>8s}{'within1':>9s}{'season':>8s}{'answered':>10s}{'acc|answered':>14s}")
+    for name, r in rows:
+        print(f"{name:14s}{r['n']:6d}{r['exact']:8.1%}{r['within1']:9.1%}{r['season']:8.1%}"
+              f"{r['coverage']:10.1%}{r['acc_answered']:14.1%}")
 
-print("\nLeave-one-year-out (hold out each year, train on the other three), pooled")
-print(f"{'unit':14s}{'n':>6s}{'exact':>8s}{'within1':>9s}{'season':>8s}{'answered':>10s}{'acc|answered':>14s}")
-pooled = {}
-for name, S in [("single day", daily), ("7-day average", weeks)]:
-    parts = [evaluate(S, (S["y"] >= 2007) & (S["y"] != yy), S["y"] == yy) for yy in [2007, 2008, 2009, 2010]]
-    N = sum(p["n"] for p in parts)
-    avg = lambda k: sum(p[k] * p["n"] for p in parts) / N
-    ans = sum(p["coverage"] * p["n"] for p in parts)
-    pooled[name] = dict(correct=avg("correct"), wrong=avg("wrong"), cant=avg("cant"))
-    print(f"{name:14s}{N:6d}{avg('exact'):8.1%}{avg('within1'):9.1%}{avg('season'):8.1%}{avg('coverage'):10.1%}"
-          f"{sum(p['acc_answered'] * p['coverage'] * p['n'] for p in parts) / ans:14.1%}")
+
+units = {"single day": daily, "7-day average": weeks}
+print("RANDOM GUESSING: exact 8.3%, within one month 25.0%, season 25.0%\n")
+
+# train on 2007-2009, test on 2010
+results = {}
+for name, (X, month, year) in units.items():
+    results[name] = evaluate(units[name], (year >= 2007) & (year <= 2009), year == 2010)
+table("Train 2007-2009, test 2010", list(results.items()))
+
+# hold out each year in turn (train on the other three), then pool the four folds
+pooled = []
+for name, (X, month, year) in units.items():
+    folds = [evaluate(units[name], (year >= 2007) & (year != held), year == held) for held in [2007, 2008, 2009, 2010]]
+    n = sum(f["n"] for f in folds)
+    avg = lambda key, weight=1: sum(f[key] * f["n"] * weight for f in folds) / n
+    answered = sum(f["coverage"] * f["n"] for f in folds)
+    pooled.append((name, dict(n=n, exact=avg("exact"), within1=avg("within1"), season=avg("season"),
+                              coverage=avg("coverage"),
+                              acc_answered=sum(f["acc_answered"] * f["coverage"] * f["n"] for f in folds) / answered)))
+print()
+table("Leave-one-year-out (hold out each year, train on the other three), pooled", pooled)
 
 print("\nConfusion matrix, single days, 2010 (rows = true month, columns = guess)")
 r = results["single day"]
@@ -169,6 +179,7 @@ ax.set_title("Daily average electricity use, Dec 2006 - Nov 2010\nRed = unusuall
 fig.tight_layout(); fig.savefig("figures/fig2_daily_flagged.png", dpi=160); plt.close(fig)
 
 # Figure 3: the month templates for four months
+H = hourly.to_frame("p"); H["hr"] = H.index.hour
 tr = H[H.index.year.isin([2007, 2008, 2009])].copy()
 tr["m"] = tr.index.month
 prof = tr.groupby(["m", "hr"]).p.mean().unstack()

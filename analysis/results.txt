@@ -1,9 +1,9 @@
 RANDOM GUESSING: exact 8.3%, within one month 25.0%, season 25.0%
 
 Train 2007-2009, test 2010
-unit              n   exact  within1  season  answered  acc|answered
-single day      316   25.0%    51.6%   50.3%     26.9%         37.6%
-7-day average   230   34.8%    68.7%   57.4%     51.7%         41.2%
+unit               n   exact  within1  season  answered  acc|answered
+single day       316   25.0%    51.6%   50.3%     26.9%         37.6%
+7-day average    230   34.8%    68.7%   57.4%     51.7%         41.2%
 
 Leave-one-year-out (hold out each year, train on the other three), pooled
 unit               n   exact  within1  season  answered  acc|answered

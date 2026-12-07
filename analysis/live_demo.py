@@ -1,4 +1,4 @@
-"""Live known-answer test: paste some lines of the UCI txt file and get the closest month and season.
+"""Live known-answer test: give it some household data, it names the closest month and season.
 
 Ways to use it:
 
@@ -13,172 +13,146 @@ Pasted lines look like the original file:
 Only the date, time, and Global_active_power (first three fields) are used. A header line is fine.
 `?` or empty values count as missing. You can paste a few hours, one day, or many days.
 """
-import os
 import sys
 import numpy as np
 import pandas as pd
+from common import MONTHS, SEASONS, SEASON_OF_MONTH, RATIO, load_minutes, hourly_from_minutes
 
 # ------------------------------------------------------------------ parameters (shown in the output)
-DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "household_power_consumption.txt.gz")
 TRAIN_YEARS = [2007, 2008, 2009, 2010]   # years used to build the templates...
 LEAVE_OUT_PASTED_YEAR = True             # ...except the year of the pasted data, so the test is always fair
 MIN_VALID_MIN = 30                       # an hour counts only if at least 30 of its 60 minutes have data
 MIN_HOURS = 6                            # need at least this many different hours of the day to decide
-RATIO = 0.85                             # "can't tell" if best distance > RATIO x second-best distance
-MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-SEASON_OF_MONTH = {12: "Winter", 1: "Winter", 2: "Winter", 3: "Spring", 4: "Spring", 5: "Spring",
-                   6: "Summer", 7: "Summer", 8: "Summer", 9: "Autumn", 10: "Autumn", 11: "Autumn"}
-SEASONS = ["Winter", "Spring", "Summer", "Autumn"]
 
-_cache = {}
-
-
-def _hourly_from_minutes(power):
-    """Hourly mean of a per-minute series; NaN if fewer than MIN_VALID_MIN valid minutes."""
-    g = power.resample("h")
-    return g.mean().where(g.count() >= MIN_VALID_MIN)
-
-
-def _load_training_hours():
-    """Hourly table of the whole dataset (cached): columns p, year, month, hr."""
-    if "hours" not in _cache:
-        df = pd.read_csv(DATA, sep=";", na_values=["?", ""], usecols=["Date", "Time", "Global_active_power"], low_memory=False)
-        t = pd.to_datetime(df["Date"] + " " + df["Time"], format="%d/%m/%Y %H:%M:%S")
-        h = _hourly_from_minutes(pd.Series(df["Global_active_power"].astype(float).values, index=t))
-        H = h.to_frame("p")
-        H["year"], H["month"], H["hr"] = H.index.year, H.index.month, H.index.hour
-        _cache["hours"] = H.dropna()
-    return _cache["hours"]
+_hours = None   # the whole dataset as hourly values, loaded once
 
 
 def build_templates(exclude_year=None):
-    """Month templates (12 x 24, kW) and season templates (4 x 24, kW) from the training years."""
-    H = _load_training_hours()
+    """Average day for each month (12 x 24) and each season (4 x 24), in kW, from the training years."""
+    global _hours
+    if _hours is None:
+        hourly = hourly_from_minutes(load_minutes(), MIN_VALID_MIN).dropna()
+        _hours = pd.DataFrame({"kw": hourly, "year": hourly.index.year, "month": hourly.index.month,
+                               "hour": hourly.index.hour})
     years = [y for y in TRAIN_YEARS if y != exclude_year]
-    H = H[H.year.isin(years)].copy()
-    H["season"] = H.month.map(SEASON_OF_MONTH)
-    month_t = H.groupby(["month", "hr"]).p.mean().unstack().reindex(columns=range(24))
-    season_t = H.groupby(["season", "hr"]).p.mean().unstack().reindex(index=SEASONS, columns=range(24))
-    return month_t, season_t, years
+    h = _hours[_hours.year.isin(years)].copy()
+    h["season"] = h.month.map(SEASON_OF_MONTH)
+    month_t = h.groupby(["month", "hour"]).kw.mean().unstack().reindex(columns=range(24))
+    season_t = h.groupby(["season", "hour"]).kw.mean().unstack().reindex(index=SEASONS, columns=range(24))
+    return month_t.values, season_t.values, years
 
 
-def parse_paste(text):
-    """Turn pasted lines into a per-minute kW series. Skips the header and blank lines."""
-    rows = []
+def read_lines(text):
+    """Pasted lines of the txt file -> per-minute kW series (None if nothing could be read)."""
+    times, values = [], []
     for line in text.splitlines():
-        parts = line.strip().split(";")
-        if len(parts) < 3 or parts[0].strip().lower() == "date":
+        fields = line.strip().split(";")
+        if len(fields) < 3 or fields[0].strip().lower() == "date":      # blank line or header
             continue
-        d, t, p = parts[0].strip(), parts[1].strip(), parts[2].strip()
         try:
-            ts = pd.to_datetime(f"{d} {t}", format="%d/%m/%Y %H:%M:%S")
+            times.append(pd.to_datetime(f"{fields[0].strip()} {fields[1].strip()}", format="%d/%m/%Y %H:%M:%S"))
         except ValueError:
             continue
-        rows.append((ts, np.nan if p in ("?", "") else float(p)))
-    if not rows:
+        values.append(np.nan if fields[2].strip() in ("?", "") else float(fields[2]))
+    if not times:
         return None
-    s = pd.Series([r[1] for r in rows], index=[r[0] for r in rows]).sort_index()
-    return s[~s.index.duplicated()]
+    series = pd.Series(values, index=times).sort_index()
+    return series[~series.index.duplicated()]
 
 
-def _nearest(profile, templates):
-    """Mean squared difference (kW^2) between the pasted profile and each template, over the hours we have."""
+def read_24_numbers(text):
+    """If the text is just 24 numbers (hour 0 to 23), return them. Otherwise None."""
+    if ";" in text:
+        return None
+    try:
+        numbers = [float(x) for x in text.replace(",", " ").split()]
+    except ValueError:
+        return None
+    return numbers if len(numbers) == 24 else None
+
+
+def closest(profile, templates):
+    """Mean squared difference (kW^2) to each template over the hours we have, and the order closest-first."""
     have = ~np.isnan(profile)
-    d = ((templates[:, have] - profile[have]) ** 2).mean(axis=1)
-    order = np.argsort(d)
-    return d, order
+    dist = ((templates[:, have] - profile[have]) ** 2).mean(axis=1)
+    return dist, np.argsort(dist)
 
 
-def classify_profile(prof, n_days=None, first=None, last=None, n_lines=None, true_year=None,
-                     true_month=None, verbose=True):
-    """Core: classify a 24-value hour-of-day profile (kW, NaN where unknown)."""
-    prof = np.asarray(prof, dtype=float)
-    n_hours = int((~np.isnan(prof)).sum())
+def classify_profile(profile, info="", true_year=None, true_month=None, verbose=True):
+    """Name the closest month and season for a 24-value hour-of-day profile (kW, NaN = unknown)."""
+    profile = np.asarray(profile, dtype=float)
+    n_hours = int((~np.isnan(profile)).sum())
     if n_hours < MIN_HOURS:
         print(f"Only {n_hours} different hours of the day found; need at least {MIN_HOURS}. Give me more data.")
         return None
 
-    exclude = true_year if (LEAVE_OUT_PASTED_YEAR and true_year in TRAIN_YEARS) else None
-    month_t, season_t, used = build_templates(exclude)
-    md, mo = _nearest(prof, month_t.values)            # rows are months 1..12 in order
-    sd, so = _nearest(prof, season_t.values)           # rows are SEASONS in order
-    best_m, second_m = int(mo[0]) + 1, int(mo[1]) + 1
-    best_s = SEASONS[int(so[0])]
-    unsure_m = md[mo[0]] > RATIO * md[mo[1]]
-    unsure_s = sd[so[0]] > RATIO * sd[so[1]]
-    season_from_month = SEASON_OF_MONTH[best_m]
+    left_out = true_year if (LEAVE_OUT_PASTED_YEAR and true_year in TRAIN_YEARS) else None
+    month_t, season_t, years = build_templates(left_out)
+    m_dist, m_order = closest(profile, month_t)       # rows are months 1..12
+    s_dist, s_order = closest(profile, season_t)      # rows are SEASONS
+    month, runner_up = m_order[0] + 1, m_order[1] + 1
+    season = SEASONS[s_order[0]]
+    month_unsure = m_dist[m_order[0]] > RATIO * m_dist[m_order[1]]
+    season_unsure = s_dist[s_order[0]] > RATIO * s_dist[s_order[1]]
 
-    out = dict(month=best_m, month_name=MONTHS[best_m - 1], second_month=second_m, season=best_s,
-               season_from_month=season_from_month, cant_tell_month=bool(unsure_m), cant_tell_season=bool(unsure_s))
     if verbose:
         print("=" * 64)
         print("PARAMETERS")
-        print(f"  templates built from years: {used}"
-              + (f"  (left out {true_year}, the year of the paste)" if exclude else ""))
+        print(f"  templates built from years: {years}" + (f"  (left out {left_out}, the year of the paste)" if left_out else ""))
         print(f"  hour needs >= {MIN_VALID_MIN} valid minutes | need >= {MIN_HOURS} hours of day | can't-tell ratio {RATIO}")
         print("YOUR DATA")
-        if first is not None:
-            print(f"  {first}  to  {last}   ({n_lines} lines, {n_days} day(s), {n_hours} different hours of the day)")
-        else:
-            print(f"  {n_hours} hourly values typed in")
+        print("  " + (info or f"{n_hours} hourly values typed in"))
         print("RESULT")
-        print(f"  Closest month : {MONTHS[best_m - 1]}   (runner-up: {MONTHS[second_m - 1]})"
-              + ("   <-- CAN'T TELL (two months nearly tied)" if unsure_m else ""))
-        print(f"  Closest season: {best_s}"
-              + ("   <-- CAN'T TELL (two seasons nearly tied)" if unsure_s else ""))
-        if best_s != season_from_month:
-            print(f"  (the closest month, {MONTHS[best_m - 1]}, is in {season_from_month}, so the two views disagree)")
+        print(f"  Closest month : {MONTHS[month - 1]}   (runner-up: {MONTHS[runner_up - 1]})"
+              + ("   <-- CAN'T TELL (two months nearly tied)" if month_unsure else ""))
+        print(f"  Closest season: {season}" + ("   <-- CAN'T TELL (two seasons nearly tied)" if season_unsure else ""))
+        if season != SEASON_OF_MONTH[month]:
+            print(f"  (the closest month, {MONTHS[month - 1]}, is in {SEASON_OF_MONTH[month]}, so the two views disagree)")
         print("  Distance to each month (smaller = closer, kW^2): "
-              + "  ".join(f"{MONTHS[i]}:{md[i]:.2f}" for i in mo[:4]) + "  ...")
+              + "  ".join(f"{MONTHS[i]}:{m_dist[i]:.2f}" for i in m_order[:4]) + "  ...")
         print("  Distance to each season                        : "
-              + "  ".join(f"{SEASONS[i]}:{sd[i]:.2f}" for i in so))
-        if true_month is not None:
-            gap = abs(best_m - true_month); gap = min(gap, 12 - gap)
-            ok_m = "RIGHT" if best_m == true_month else f"wrong (off by {gap} month{'s' if gap != 1 else ''})"
-            ok_s = "RIGHT" if best_s == SEASON_OF_MONTH[true_month] else "wrong"
-            when = f"{MONTHS[true_month - 1]} {true_year}" if true_year else MONTHS[true_month - 1]
-            print("KNOWN ANSWER")
-            print(f"  Actual month : {when}   -> month {ok_m}")
-            print(f"  Actual season: {SEASON_OF_MONTH[true_month]}      -> season {ok_s}")
-        else:
+              + "  ".join(f"{SEASONS[i]}:{s_dist[i]:.2f}" for i in s_order))
+        if true_month is None:
             print("KNOWN ANSWER: not available (no single month known for this data).")
+        else:
+            off = abs(month - true_month)
+            off = min(off, 12 - off)                  # December and January are one month apart
+            month_ok = "RIGHT" if off == 0 else f"wrong (off by {off} month{'s' if off != 1 else ''})"
+            season_ok = "RIGHT" if season == SEASON_OF_MONTH[true_month] else "wrong"
+            actual = f"{MONTHS[true_month - 1]} {true_year}" if true_year else MONTHS[true_month - 1]
+            print("KNOWN ANSWER")
+            print(f"  Actual month : {actual}   -> month {month_ok}")
+            print(f"  Actual season: {SEASON_OF_MONTH[true_month]}      -> season {season_ok}")
         print("=" * 64)
-    return out
+    return dict(month=MONTHS[month - 1], runner_up=MONTHS[runner_up - 1], season=season,
+                cant_tell_month=bool(month_unsure), cant_tell_season=bool(season_unsure))
 
 
-def classify_text(text, verbose=True, true_month=None):
-    """Classify pasted lines from the txt file (or 24 typed hourly values). Returns a dict, or None."""
-    nums = _try_hourly_numbers(text)
-    if nums is not None:
-        return classify_profile(nums, true_month=true_month, verbose=verbose)
-    minutes = parse_paste(text)
+def classify_text(text, true_month=None, verbose=True):
+    """Classify pasted lines from the txt file, or 24 typed hourly values."""
+    typed = read_24_numbers(text)
+    if typed is not None:
+        return classify_profile(typed, true_month=true_month, verbose=verbose)
+
+    minutes = read_lines(text)
     if minutes is None:
         print("Could not read any lines. Expected: dd/mm/yyyy;hh:mm:ss;power;...  OR 24 hourly kW numbers.")
         return None
-    hourly = _hourly_from_minutes(minutes).dropna()
+    hourly = hourly_from_minutes(minutes, MIN_VALID_MIN).dropna()
     if hourly.empty:
         print("No hour had enough valid minutes. Paste more data.")
         return None
-    prof = hourly.groupby(hourly.index.hour).mean().reindex(range(24)).values   # average kW at each hour of day
-    same_month = len(set(zip(minutes.index.year, minutes.index.month))) == 1
-    return classify_profile(prof, n_days=len(set(hourly.index.normalize())), first=minutes.index.min(),
-                            last=minutes.index.max(), n_lines=len(minutes), true_year=int(minutes.index.year[0]),
-                            true_month=int(minutes.index.month[0]) if same_month else true_month, verbose=verbose)
-
-
-def _try_hourly_numbers(text):
-    """If the text is just 24 numbers (comma, space, or newline separated), return them as hour 0..23."""
-    if ";" in text:
-        return None
-    try:
-        vals = [float(x) for x in text.replace(",", " ").split()]
-    except ValueError:
-        return None
-    return vals if len(vals) == 24 else None
+    profile = hourly.groupby(hourly.index.hour).mean().reindex(range(24)).values     # average kW at each hour of day
+    first, last = minutes.index.min(), minutes.index.max()
+    n_days = hourly.index.normalize().nunique()
+    info = f"{first}  to  {last}   ({len(minutes)} lines, {n_days} day(s), {int((~np.isnan(profile)).sum())} different hours of the day)"
+    one_month = len({(t.year, t.month) for t in minutes.index}) == 1
+    return classify_profile(profile, info, true_year=first.year,
+                            true_month=first.month if one_month else true_month, verbose=verbose)
 
 
 def interactive():
-    """Prompt the user for a day of data, classify it, and repeat."""
+    """Ask the user for a day of data, classify it, and repeat until they quit."""
     print("=" * 64)
     print(" Which month and season is this day from?")
     print("=" * 64)
@@ -197,18 +171,17 @@ def interactive():
                 line = ""
                 if not lines:
                     return
-            if line.strip().lower() in ("q", "quit", "exit") and not lines:
+            if not lines and line.strip().lower() in ("q", "quit", "exit"):
                 return
-            if line.strip() == "":
-                if lines:
-                    break
-                continue
-            lines.append(line)
+            if line.strip() == "" and lines:
+                break
+            if line.strip() != "":
+                lines.append(line)
         text = "\n".join(lines)
         true_month = None
-        if _try_hourly_numbers(text) is not None:
-            ans = input("Optional: which month is it really? (1-12, or press Enter to skip): ").strip()
-            true_month = int(ans) if ans.isdigit() and 1 <= int(ans) <= 12 else None
+        if read_24_numbers(text) is not None:
+            answer = input("Optional: which month is it really? (1-12, or press Enter to skip): ").strip()
+            true_month = int(answer) if answer.isdigit() and 1 <= int(answer) <= 12 else None
         print("\nWorking... (loading the templates takes a few seconds the first time)\n")
         classify_text(text, true_month=true_month)
         print()
