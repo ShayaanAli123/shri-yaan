@@ -95,16 +95,27 @@ The same idea, but with four answers (winter, spring, summer, autumn) instead of
 
 The two analyses agree: a single day lands in the right season about half the time, and averaging a week or more gets to the high 50s.
 
-### Live known-answer test
+### Live known-answer test (terminal prompt)
 
-Copy a few lines from `household_power_consumption.txt`, paste them into the notebook `notebooks/live_known_answer_test.ipynb` (or run `python analysis/live_demo.py` and paste into the terminal), and the code prints:
+From the repo root run:
+
+```bash
+python analysis/live_demo.py
+```
+
+It asks for a day of data and then tells you which month and season it thinks it is, and asks again until you type `q`. You can give it either:
+
+- lines copied from `household_power_consumption.txt` (one day, a few hours with at least 6 different hours of the day, or several days; `?` for missing readings is fine), or
+- 24 typed hourly average kW values (hour 0 to hour 23). It then asks which month it really is, so it can check itself.
+
+Press Enter on an empty line to run it. It prints:
 
 - the parameters it used (training years, the "can't tell" ratio, minimum hours),
 - the closest **month**, the runner-up, and the closest **season**,
 - "CAN'T TELL" when two answers are nearly tied,
 - the **known answer** from the dates in the paste, so you can see whether it was right.
 
-If the paste is from 2007-2010, that year is left out of the templates, so the test is fair for any date. You can paste one day, a few hours (at least 6 different hours of the day), or several days, and `?` marks for missing readings are fine.
+If the pasted data is from 2007-2010, that year is left out of the templates, so the test is fair for any date. The same tester is available in a notebook, `notebooks/live_known_answer_test.ipynb` (paste into one cell and run).
 
 Example, pasting 11-17 July 2010: the model says **Jul, Summer** and the known answer is Jul, Summer, so both are right. Pasting a single day will often miss the month by one or two, and a spring day can look like autumn. That is the expected behavior from the results above, and it is worth showing as the real failure case.
 
@@ -219,7 +230,7 @@ To reproduce: `pip install -r requirements.txt`, then run `python analysis/month
 - [x] Month templates and matching (single day and 7-day average)
 - [x] Three accuracy levels and "can't tell" option
 - [x] Season classifier notebook (leave-one-year-out, baselines, six known-answer tests)
-- [x] Live known-answer tester (paste lines, get month and season)
+- [x] Live known-answer tester (terminal prompt: paste lines or type 24 hourly values, get month and season)
 - [x] Usage-pattern visualizations
 - [x] Unusual periods identified
 - [ ] Check-in
