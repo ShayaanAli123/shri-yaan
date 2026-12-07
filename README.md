@@ -1,134 +1,140 @@
-# EE 241 Final Project: Household Electricity Use Across the Year
+# EE 241 Final Project: Can We Tell Which Month It Is From a Household's Electricity Use?
 
 ## 1. Proposal (10 points)
 
-### Research Questions
+### Question
 
-- When during the day, the week, and the year is household electricity consumption high or low?
-- Does the household follow the same yearly pattern from one year to the next?
-- If we assume the first two years of data describe a "typical" year, how well does that pattern predict the last two years?
+If we learn what a typical day of electricity use looks like in each month from 2007-2009, can we tell which month an unlabeled day (or 7-day average) from 2010 came from?
+
+Along the way we visualize when the household uses the most and least electricity, and we look for unusual periods (such as the household being away) that explain why some days are hard to place.
 
 ### Scope Change
 
-The original plan was to predict whether a power spike would occur within the next hour. After feedback from the professor, the project was changed to analyzing electricity usage over time. It is now kept small and focused: visualize when electricity is used most, then compare year against year.
+The original plan was to predict whether a power spike would occur within the next hour. After feedback from the professor, the project was changed to analyzing electricity usage over time. It is now small and focused: build a "template" day for each month, then see whether those templates can correctly place unlabeled days from a year they have never seen.
 
 ### Dataset
 
 UCI Individual Household Electric Power Consumption
 
-Source: UCI Machine Learning Repository
-License: CC BY 4.0
-Size: 19.5 MB compressed (`data/household_power_consumption.txt.gz`)
-Total samples: 2,075,259 measurements
-Sampling frequency: One measurement per minute
-Recording period: December 2006 to November 2010
-Location: Sceaux, France
+- Source: UCI Machine Learning Repository
+- License: CC BY 4.0
+- Size: 19.7 MB zip, 2,075,259 rows. The copy in this repo is `data/household_power_consumption.txt.gz` (19.5 MB, same data).
+- One sample: one minute of electricity use in a single household in Sceaux, France
+- Recording period: 16 December 2006 to 26 November 2010
+- Column used: `Global_active_power`, in kilowatts (kW). About 1.25% of readings are missing and are marked `?`.
 
-Each sample is one minute of electrical consumption in a single household. We mainly use global active power, in kilowatts (kW).
+### Method
 
-### Proposed Method
+1. **Load and clean.** Read the file (`sep=";"`), turn `?` into missing values, and build a timestamp. Resample to hourly averages, so every day becomes 24 numbers. Drop days with more than 4 missing hours and fill the few remaining gaps with that day's own average.
+2. **Templates.** For each month (Jan-Dec), average the daily 24-hour profiles from 2007, 2008, and 2009. That gives 12 templates.
+3. **Test samples (2010).** Two kinds: a single day, and a 7-day average (7 consecutive days that all fall inside one month). The date is hidden.
+4. **Matching.** Give each test sample the month whose template is closest (squared distance across the 24 hours).
+5. **"Can't tell" option.** The model says "can't tell" when the best two months are nearly tied (best distance is more than 85% of the second best) or when the sample is far from every template. The "far" cutoff is learned from the training years only.
 
-1. Load the data, handle missing measurements, and convert timestamps.
-2. Aggregate the minute-level data into hourly, daily, and monthly averages.
-3. Visualize when consumption is highest and lowest by hour of day, day of week, and month.
-4. Treat 2007 and 2008 as the "training" years and build a typical-year pattern (average usage by month, and by hour of day).
-5. Use that pattern as the prediction for 2009 and 2010, then compare it with what actually happened.
-6. Measure how similar the years are using mean absolute error (MAE), root mean squared error (RMSE), and correlation between the predicted and actual patterns.
+Everything is built with NumPy and pandas, with matplotlib for the figures. No machine learning libraries are used.
 
-Everything is done with NumPy, pandas, and matplotlib. No machine learning libraries are used.
+### Baseline
+
+Random guessing: 1 in 12 (8.3%) to get the exact month, and 25% to land within one month or in the right season. We also report whether the model beats it.
 
 ### Testing
 
-We will build a small synthetic series with a known pattern (shown in the known-answer test below) and confirm that our aggregation and comparison functions return the expected values.
+A known-answer test with tiny synthetic data (below), and one real failure case from the data.
 
 ## 2. Check-in (10 points)
 
-- Download and load the dataset.
-- Remove or handle missing measurements.
-- Convert timestamps and power measurements into usable formats.
-- Plot household electricity consumption over a selected day.
-- Compute hourly, daily, and monthly average consumption.
+- Load the dataset and handle the missing readings.
+- One labeled plot (see Figure 2 below).
+- Baseline: random guessing (8.3% exact).
 
 ## 3. Report Notebook (60 points)
 
-### Research Question
+1. **Question:** the question above.
+2. **Dataset card (10 points):** source, license, size, what one sample is, how it was cleaned, and how much is missing. The data starts mid-December 2006 and ends on 26 November 2010, so there is no December 2010 test data, and the 2010 test covers January to November. We train on 2007-2009 only.
+3. **Method (15 points):** the five steps above, in our own words.
+4. **Results (15 points):** see "Results so far" below.
+5. **Does it work? (10 points):** the known-answer test and the real failure case below.
+6. **Limits and next steps (5 points)**
+7. **Sources and AI use (5 points)**
 
-Explain why understanding when a household uses electricity matters for energy management, smart homes, and grid planning, and ask whether past years predict future years.
+### Results so far
 
-### Dataset Card (10 points)
+The code that produces everything below is `analysis/month_matching.py`. Its output is saved in `analysis/results.txt`. Training uses 2007-2009 and testing uses 2010.
 
-- Dataset source and license.
-- Dataset size and recording period.
-- Sampling frequency and measurement units.
-- Meaning of each relevant column.
-- Missing value handling and preprocessing.
-- Which years are used for the typical-year pattern (2007-2008) and which are used for comparison (2009-2010).
+We report three levels of correct, since confusing March with April is a much smaller miss than confusing March with August. Seasons are winter (Dec-Feb), spring (Mar-May), summer (Jun-Aug), and autumn (Sep-Nov).
 
-### Method (15 points)
+| Test unit | Test samples | Exactly right | Within 1 month | Season right |
+|---|---|---|---|---|
+| Single day | 316 | **25.0%** | **51.6%** | **50.3%** |
+| 7-day average | 230 | **34.8%** | **68.7%** | **57.4%** |
+| Random guessing | | 8.3% | 25.0% | 25.0% |
 
-- Resample minute-level data to hourly, daily, and monthly averages.
-- Group consumption by hour of day, day of week, and month.
-- Build the typical-year pattern from 2007 and 2008 only.
-- Compare that pattern to 2009 and 2010.
+- Both beat random guessing at every level. The 7-day average does better than a single day, as expected, because it is less noisy.
+- To get more samples than 2010 alone provides, we also held out each year in turn (train on the other three, test on the held-out year). Pooled over all four years, a 7-day average is exactly right 33.0% of the time (1,091 samples) and a single day 21.3% (1,405 samples). 7-day windows overlap, so these are not independent samples, and the true effective sample size is smaller than the counts.
+- With the "can't tell" option on, the model only answers about half the time for a 7-day average (51.7%) and a quarter of the time for single days (26.9%). When it does answer, it is right 41.2% and 37.6% of the time. So the option helps a little, but it mostly flags samples where two months look alike.
+- The model does best in summer. July and August are the most distinct months. Winter months (Nov-Feb) are often confused with each other and with December.
 
-### Results (15 points)
+![Results](figures/fig4_results.png)
 
-Visualizations:
+### Why some days are hard: unusual periods
 
-- Household electricity consumption over a selected day.
-- Average consumption by hour of day.
-- Average consumption by day of week.
-- Average consumption by month, one line per year.
-- Typical year (2007-2008) versus actual 2009 and 2010, by month.
-- Difference between predicted and actual, with MAE, RMSE, and correlation reported.
+These come from the data. The data does not say why, so the explanations are inferences. A stretch of flat usage near 0.2-0.4 kW (about what a fridge and standby devices draw) is consistent with nobody being home.
 
-Report how much data was missing in each year, since gaps affect the averages. All figures include labeled axes, titles, and units.
+| Period | What the data shows | Consistent with |
+|---|---|---|
+| 6-30 Aug 2008 | Flat at about 0.19 kW for 25 days | Household away for about 3.5 weeks |
+| 24 Feb - 3 Mar 2007 | About 0.36 kW for 8 days | A week away |
+| 25-28 Feb 2008, 2-5 Aug 2009, 29-31 Jul 2010 | About 0.35-0.4 kW for 3-4 days | Short trips |
+| 17-22 Aug 2010, 25-28 Sep 2010 | No readings | A data gap, not low usage |
 
-### Does It Work? (10 points)
+August 2008 averaged only 0.28 kW, far below every other August (0.59-0.76 kW), and it sits in the training years. It pulls the August template down. A fair next step is to leave these "away" stretches out of the templates and see whether accuracy improves.
 
-#### Known-answer test
+Winter and summer differences (heating and lighting versus long days) are calendar-based assumptions. The dataset has no temperature data.
 
-Synthetic hourly series:
+![Monthly average](figures/fig1_monthly_average.png)
 
-| Hour | Power (kW) |
-|------|------------|
-| 0    | 1.0        |
-| 1    | 2.0        |
-| 2    | 3.0        |
-| 3    | 4.0        |
-| 4    | 5.0        |
-| 5    | 6.0        |
+![Daily series](figures/fig2_daily_flagged.png)
 
-Expected results:
+![Month templates](figures/fig3_month_templates.png)
 
-- Maximum power: 6.0 kW at hour 5
-- Mean power: 3.5 kW
-- Three-hour rolling average at hour 2: 2.0 kW
-- Three-hour rolling average at hour 5: 5.0 kW
+### Known-answer test
 
-Verify that the implemented functions return these values.
+Three synthetic months with a 4-hour "day" (kW):
 
-#### Real check
+| Month | Template (average of its training days) |
+|---|---|
+| A | 1, 1, 1, 1 |
+| B | 3, 3, 3, 3 |
+| C | 5, 5, 5, 5 |
 
-Pick the month or period where the 2007-2008 pattern misses 2009 or 2010 by the most, plot it, and explain what may have changed (for example vacations, holidays, or missing data).
+Answers worked out by hand before running the code:
 
-### Limits and Next Steps (5 points)
+- Test day `2.6, 3.4, 2.8, 3.2` should be labeled **B**, with squared distance 0.4 to B and 16.4 to both A and C.
+- Test day `2, 2, 2, 2` is exactly as close to A as to B (squared distance 4 each, 36 to C), so the model should say **can't tell**.
 
-- Only one household, so results may not generalize.
-- No temperature data, so seasonal effects are inferred only from the calendar.
-- Missing measurements and holidays affect the averages.
-- 2006 and 2010 are partial years, so full-year comparisons use 2007-2009 and the available months of 2010.
-- Possible next steps: smoothing with low-pass filtering and finding cycles with the DFT (EE 242 concepts).
+The code is run live in the presentation and must return these values.
 
-### Sources and AI Use (5 points)
+### Real failure case
+
+The clearest failure is single days in March and April, which are most often labeled October (about 9-10 of ~30 days each): the spring and autumn templates are very close. Another is August 2008 in the training data, which distorts the August template. We will plot these and explain them in the notebook.
+
+### Limits and next steps
+
+- One household, so the results may not generalize.
+- No temperature data.
+- Days when the household is away look nothing like a normal day in that month.
+- Overlapping 7-day windows are not independent samples.
+- 2010 test data covers January to November only.
+- Next steps: leave the "away" stretches out of the templates, try separate weekday and weekend templates, use a low-pass filter to smooth the templates, and use the DFT to find the daily and yearly cycles (EE 242 ideas).
+
+### Sources and AI use
 
 Primary source:
 
 UCI Machine Learning Repository. Individual Household Electric Power Consumption.
-
 https://archive.ics.uci.edu/dataset/235/individual+household+electric+power+consumption
 
-Document any additional sources, adapted code, and AI assistance. Explain how AI-assisted code was checked using the known-answer test and real dataset measurements.
+AI use: AI was used to analyze the data and to create the visualizations with matplotlib. We checked the AI-assisted code with the known-answer test above (values worked out by hand first) and by comparing a few results against values computed directly from the raw data. The question, the interpretation of the results, and the conclusions are our own.
 
 ## 4. Presentation (20 points)
 
@@ -136,19 +142,19 @@ Duration: 5 minutes
 
 | Section                             | Time             | Points |
 |-------------------------------------|------------------|--------|
-| Research question and dataset       | 45 seconds       | 5      |
-| Method, demonstration, and results  | 2 minutes        | 5      |
-| Live known-answer test              | 1 minute         | 5      |
-| Conclusion and Q&A                  | 1 minute 15 sec  | 5      |
+| Question and data                   | 45 seconds       | 5      |
+| Demo and results                    | 2 minutes        | 5      |
+| Known-answer test run live          | 1 minute         | 5      |
+| Timing and Q&A                      | 1 minute 15 sec  | 5      |
 
 ## 5. Division of Work
 
 | Partner 1                    | Partner 2                                  |
 |------------------------------|--------------------------------------------|
-| Dataset loading and cleaning | Hourly, daily, and monthly aggregation     |
-| Consumption visualizations   | Typical-year pattern from 2007-2008        |
-| Dataset documentation        | Year-to-year comparison and error measures |
-| Real check analysis          | Known-answer test                          |
+| Dataset loading and cleaning | Month templates and matching               |
+| Consumption visualizations   | Accuracy levels and "can't tell" option    |
+| Dataset documentation        | Known-answer test                          |
+| Unusual-period analysis      | Real failure case analysis                 |
 
 Both partners will contribute to interpreting results, writing the report notebook, and presenting.
 
@@ -159,6 +165,8 @@ Both partners will contribute to interpreting results, writing the report notebo
 - NumPy
 - pandas
 - matplotlib
+
+To reproduce: `pip install -r requirements.txt`, then run `python analysis/month_matching.py` from the repo root.
 
 ## 7. Grading Breakdown
 
@@ -175,12 +183,15 @@ Both partners will contribute to interpreting results, writing the report notebo
 - [x] Proposal completed and submitted (original spike-prediction version)
 - [x] Scope revised per professor feedback
 - [x] Dataset downloaded
-- [ ] Data cleaning
+- [x] Data cleaning
+- [x] Month templates and matching (single day and 7-day average)
+- [x] Three accuracy levels and "can't tell" option
+- [x] Usage-pattern visualizations
+- [x] Unusual periods identified
 - [ ] Check-in
-- [ ] Hourly, daily, and monthly aggregation
-- [ ] Usage-pattern visualizations
-- [ ] Year-by-year comparison (2007-2008 vs 2009-2010)
-- [ ] Known-answer test
+- [ ] Known-answer test run in code
+- [ ] Real failure case plotted and explained
+- [ ] Try leaving "away" stretches out of the templates
 - [ ] Report notebook
 - [ ] Presentation
 - [ ] Final submission
